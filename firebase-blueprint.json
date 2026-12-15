@@ -1,0 +1,373 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user role, status, and linked parentId record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "parent"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "ParentProfile": {
+      "title": "ParentProfile",
+      "description": "Guardian/parent business account supporting 1 to 30+ children.",
+      "type": "object",
+      "properties": {
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authUid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "emailKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 9, "maxLength": 15, "pattern": "^0[0-9]{8,9}$" },
+        "guardianType": { "type": "string", "enum": ["FAMILY", "FRIEND_GROUP", "SCHOOL", "FOUNDATION", "OTHER", "parent", "relative", "foundation", "school"] },
+        "organizationName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["parentId", "email", "emailKey", "fullName", "phone", "guardianType", "status", "createdAt", "updatedAt"]
+    },
+    "EmailAllowlistEntry": {
+      "title": "EmailAllowlistEntry",
+      "description": "Pre-approved email record keyed by SHA-256 hex digest of strict lowercase email.",
+      "type": "object",
+      "properties": {
+        "emailKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "claimedUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["emailKey", "email", "parentId", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ChildRecord": {
+      "title": "ChildRecord",
+      "description": "Child profile linked to a guardian parentId (supports 1 to 50+ children per parent).",
+      "type": "object",
+      "properties": {
+        "childId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "firstName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "nickname": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "dateOfBirth": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["childId", "parentId", "firstName", "lastName", "nickname", "dateOfBirth", "status", "createdAt", "updatedAt"]
+    },
+    "ClassTypeRecord": {
+      "title": "ClassTypeRecord",
+      "description": "Master gymnastics class category separated from scheduled sessions.",
+      "type": "object",
+      "properties": {
+        "classTypeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classTypeId", "name", "description", "status", "createdAt", "updatedAt"]
+    },
+    "CoursePackageRecord": {
+      "title": "CoursePackageRecord",
+      "description": "Credit package template defining credits, price in satang, validity days, and allowed class types.",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "creditAmount": { "type": "integer" },
+        "priceSatang": { "type": "integer" },
+        "validityDays": { "type": "integer" },
+        "accessType": { "type": "string", "enum": ["ALL_CLASSES", "SPECIFIC_CLASSES"] },
+        "allowedClassTypeIds": { "type": "array" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "courseName", "description", "creditAmount", "priceSatang", "validityDays", "accessType", "allowedClassTypeIds", "status", "createdAt", "updatedAt"]
+    },
+    "ClassScheduleRecord": {
+      "title": "ClassScheduleRecord",
+      "description": "Scheduled gymnastics class session with age range, capacity, and lifecycle status.",
+      "type": "object",
+      "properties": {
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classTypeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "className": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "minAge": { "type": "integer" },
+        "maxAge": { "type": "integer" },
+        "classDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "startAt": { "type": "string", "format": "date-time" },
+        "endAt": { "type": "string", "format": "date-time" },
+        "maxCapacity": { "type": "integer" },
+        "bookedCount": { "type": "integer" },
+        "instructor": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["DRAFT", "OPEN", "CLOSED", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        "lastOperationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classId", "classTypeId", "className", "description", "minAge", "maxAge", "classDate", "startAt", "endAt", "maxCapacity", "bookedCount", "instructor", "location", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditLogRecord": {
+      "title": "AuditLogRecord",
+      "description": "Immutable audit record for auth, master data, payment, and credit operations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorRole": { "type": "string", "enum": ["admin", "parent"] },
+        "action": { "type": "string", "maxLength": 60 },
+        "entityType": { "type": "string", "maxLength": 40 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "operationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "reason": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "action", "targetId", "summary", "createdAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Offline payment confirmation and reversal record created strictly by Admin.",
+      "type": "object",
+      "properties": {
+        "paymentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "basketId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseSnapshot": { "type": "object" },
+        "amountSatang": { "type": "integer" },
+        "currency": { "type": "string", "enum": ["THB"] },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "TRANSFER", "OTHER"] },
+        "paymentReference": { "type": "string", "maxLength": 120 },
+        "paidAt": { "type": "string", "format": "date-time" },
+        "recordedAt": { "type": "string", "format": "date-time" },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["CONFIRMED", "REVERSED"] },
+        "operationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reversalReason": { "type": "string", "maxLength": 200 },
+        "reversedAt": { "type": "string", "format": "date-time" },
+        "reversedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["paymentId", "parentId", "courseId", "basketId", "courseSnapshot", "amountSatang", "currency", "paymentMethod", "paidAt", "recordedAt", "recordedBy", "status", "operationId"]
+    },
+    "CreditBasketRecord": {
+      "title": "CreditBasketRecord",
+      "description": "Per-purchase credit basket with immutable courseSnapshot and strict bucket balance invariant.",
+      "type": "object",
+      "properties": {
+        "basketId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paymentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseSnapshot": { "type": "object" },
+        "purchasedCredits": { "type": "integer" },
+        "availableCredits": { "type": "integer" },
+        "reservedCredits": { "type": "integer" },
+        "consumedCredits": { "type": "integer" },
+        "expiredCredits": { "type": "integer" },
+        "revokedCredits": { "type": "integer" },
+        "validFrom": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["ACTIVE", "REVERSED"] },
+        "operationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastOperationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["basketId", "parentId", "paymentId", "courseId", "courseSnapshot", "purchasedCredits", "availableCredits", "reservedCredits", "consumedCredits", "expiredCredits", "revokedCredits", "validFrom", "expiresAt", "status", "operationId", "createdAt", "updatedAt"]
+    },
+    "CreditLedgerRecord": {
+      "title": "CreditLedgerRecord",
+      "description": "Immutable append-only credit delta ledger.",
+      "type": "object",
+      "properties": {
+        "entryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "operationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "basketId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paymentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "childId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": { "type": "string", "enum": ["PURCHASE", "RESERVE", "CHECK_IN", "RELEASE_VALID", "RELEASE_EXPIRED", "NO_SHOW_FORFEIT", "EXPIRE", "REVERSE_UNUSED"] },
+        "quantity": { "type": "integer" },
+        "deltaAvailable": { "type": "integer" },
+        "deltaReserved": { "type": "integer" },
+        "deltaConsumed": { "type": "integer" },
+        "deltaExpired": { "type": "integer" },
+        "deltaRevoked": { "type": "integer" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reasonCode": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entryId", "operationId", "parentId", "basketId", "eventType", "quantity", "deltaAvailable", "deltaReserved", "deltaConsumed", "deltaExpired", "deltaRevoked", "actorUid", "reasonCode", "createdAt"]
+    },
+    "OperationRecord": {
+      "title": "OperationRecord",
+      "description": "Idempotency operation log preventing duplicate retries or conflicting payload reuse.",
+      "type": "object",
+      "properties": {
+        "operationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "operationType": { "type": "string", "enum": ["PAYMENT_TOPUP", "PAYMENT_REVERSE", "RECONCILE_EXPIRY", "BOOKING_CREATE", "BOOKING_CANCEL", "CLASS_CANCEL_WITH_BOOKINGS", "ATTENDANCE_CHECK_IN", "ABSENCE_MARK", "ABSENCE_REFUND", "ABSENCE_FORFEIT"] },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seatDelta": { "type": "integer" },
+        "payloadFingerprint": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "resultIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["operationId", "actorUid", "parentId", "operationType", "payloadFingerprint", "resultIds", "createdAt"]
+    },
+    "BookingRecord": {
+      "title": "BookingRecord",
+      "description": "Per-child booking reservation linked to a single basket credit allocation.",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "childId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allocation": { "type": "object" },
+        "classSnapshot": { "type": "object" },
+        "childSnapshot": { "type": "object" },
+        "status": { "type": "string", "enum": ["BOOKED", "CANCELLED", "COMPLETED", "ABSENT_PENDING", "ABSENT_REFUNDED", "ABSENT_FORFEITED"] },
+        "bookedAt": { "type": "string", "format": "date-time" },
+        "bookedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "cancelledAt": { "type": "string", "format": "date-time" },
+        "cancelledBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cancellationReason": { "type": "string", "maxLength": 200 },
+        "cancelOperationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "checkedInAt": { "type": "string", "format": "date-time" },
+        "checkedInBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "absenceMarkedAt": { "type": "string", "format": "date-time" },
+        "absenceMarkedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resolvedAt": { "type": "string", "format": "date-time" },
+        "resolvedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resolutionReason": { "type": "string", "maxLength": 200 },
+        "attendanceOperationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "resolutionOperationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastOperationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "operationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+      },
+      "required": ["bookingId", "parentId", "childId", "classId", "groupId", "allocation", "classSnapshot", "childSnapshot", "status", "bookedAt", "bookedBy", "updatedAt", "operationId"]
+    },
+    "BookingGroupRecord": {
+      "title": "BookingGroupRecord",
+      "description": "Batch reference tying together a single atomic multi-child booking submission.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requestedCount": { "type": "integer" },
+        "childIds": { "type": "array" },
+        "bookingIds": { "type": "array" },
+        "operationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "parentId", "classId", "requestedCount", "childIds", "bookingIds", "operationId", "createdAt"]
+    },
+    "ActiveBookingKeyRecord": {
+      "title": "ActiveBookingKeyRecord",
+      "description": "Unique duplicate-booking lock keyed by {classId}__{childId} released only on cancellation.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "childId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "operationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "parentId", "classId", "childId", "bookingId", "operationId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User role and account status mapped by Firebase Auth UID."
+    },
+    "/parents/{parentId}": {
+      "schema": { "$ref": "#/entities/ParentProfile" },
+      "description": "Guardian account records created by Admin and bound to authUid on first verified Google Sign-In."
+    },
+    "/emailAllowlist/{emailKey}": {
+      "schema": { "$ref": "#/entities/EmailAllowlistEntry" },
+      "description": "SHA-256 keyed pre-approved email lookup."
+    },
+    "/children/{childId}": {
+      "schema": { "$ref": "#/entities/ChildRecord" },
+      "description": "Child profiles scoped by parentId."
+    },
+    "/classTypes/{classTypeId}": {
+      "schema": { "$ref": "#/entities/ClassTypeRecord" },
+      "description": "Master class categories."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/CoursePackageRecord" },
+      "description": "Course credit package definitions."
+    },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/ClassScheduleRecord" },
+      "description": "Scheduled gymnastics classes."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Offline payment confirmations and reversals."
+    },
+    "/creditBaskets/{basketId}": {
+      "schema": { "$ref": "#/entities/CreditBasketRecord" },
+      "description": "Per-purchase credit baskets scoped by parentId."
+    },
+    "/creditLedger/{entryId}": {
+      "schema": { "$ref": "#/entities/CreditLedgerRecord" },
+      "description": "Immutable append-only credit delta ledger."
+    },
+    "/operations/{operationId}": {
+      "schema": { "$ref": "#/entities/OperationRecord" },
+      "description": "Idempotency guards for payment, reversal, expiry, and booking operations."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/BookingRecord" },
+      "description": "Per-child class bookings scoped by parentId and classId."
+    },
+    "/bookingGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/BookingGroupRecord" },
+      "description": "Atomic group booking metadata references."
+    },
+    "/activeBookingKeys/{key}": {
+      "schema": { "$ref": "#/entities/ActiveBookingKeyRecord" },
+      "description": "Uniqueness guard preventing duplicate active child bookings in the same class."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogRecord" },
+      "description": "Immutable audit log."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "KiddyGym Class & Credit",
+  "description": "ระบบจัดการคลาสเรียนยิมนาสติกและเครดิตสำหรับผู้ปกครองและผู้ดูแลยิม (Module 01 Prototype)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1252 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSha256Key(key) {
+      return key is string && key.size() == 64 && key.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function callerEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedEmail() && callerEmailLower() == 'napaporn.pu@bu.ac.th';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedEmail()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+      );
+    }
+
+    function isActiveUserDoc(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data.status == 'active';
+    }
+
+    function isActiveParentUser() {
+      return isVerifiedEmail()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'parent'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.parentId is string;
+    }
+
+    function callerParentId() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.parentId;
+    }
+
+    // Entity Validation Blueprints
+    function isValidUserAccount(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'parentId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'status', 'parentId', 'createdAt', 'updatedAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['admin', 'parent']
+        && data.status in ['active', 'suspended']
+        && (data.parentId == null || isValidId(data.parentId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidParentProfile(data, parentId) {
+      return data.keys().hasAll(['parentId', 'authUid', 'email', 'emailKey', 'fullName', 'phone', 'guardianType', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['parentId', 'authUid', 'email', 'emailKey', 'fullName', 'phone', 'guardianType', 'organizationName', 'status', 'createdAt', 'updatedAt'])
+        && data.parentId == parentId
+        && isValidId(data.parentId)
+        && (data.authUid == null || isValidId(data.authUid))
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && isValidSha256Key(data.emailKey)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.phone is string && data.phone.size() >= 9 && data.phone.size() <= 15 && data.phone.matches('^0[0-9]{8,9}$')
+        && data.guardianType in ['FAMILY', 'FRIEND_GROUP', 'SCHOOL', 'FOUNDATION', 'OTHER', 'parent', 'relative', 'foundation', 'school']
+        && (!('organizationName' in data) || (data.organizationName is string && data.organizationName.size() <= 120))
+        && data.status in ['active', 'suspended']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmailAllowlist(data, emailKey) {
+      return data.keys().hasAll(['emailKey', 'email', 'parentId', 'status', 'claimedUid', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['emailKey', 'email', 'parentId', 'status', 'claimedUid', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.emailKey == emailKey
+        && isValidSha256Key(data.emailKey)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && isValidId(data.parentId)
+        && data.status in ['active', 'suspended']
+        && (data.claimedUid == null || isValidId(data.claimedUid))
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChildRecord(data, childId) {
+      return data.keys().hasAll(['childId', 'parentId', 'firstName', 'lastName', 'nickname', 'dateOfBirth', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['childId', 'parentId', 'firstName', 'lastName', 'nickname', 'dateOfBirth', 'status', 'notes', 'createdAt', 'updatedAt'])
+        && data.childId == childId
+        && isValidId(data.childId)
+        && isValidId(data.parentId)
+        && data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 80
+        && data.lastName is string && data.lastName.size() >= 1 && data.lastName.size() <= 80
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 60
+        && isValidDateString(data.dateOfBirth)
+        && data.status in ['ACTIVE', 'INACTIVE']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClassType(data, classTypeId) {
+      return data.keys().hasAll(['classTypeId', 'name', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['classTypeId', 'name', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.classTypeId == classTypeId
+        && isValidId(data.classTypeId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.description is string && data.description.size() <= 300
+        && data.status in ['ACTIVE', 'INACTIVE']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoursePackage(data, courseId) {
+      return data.keys().hasAll(['courseId', 'courseName', 'description', 'creditAmount', 'priceSatang', 'validityDays', 'accessType', 'allowedClassTypeIds', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['courseId', 'courseName', 'description', 'creditAmount', 'priceSatang', 'validityDays', 'accessType', 'allowedClassTypeIds', 'status', 'createdAt', 'updatedAt'])
+        && data.courseId == courseId
+        && isValidId(data.courseId)
+        && data.courseName is string && data.courseName.size() >= 1 && data.courseName.size() <= 100
+        && data.description is string && data.description.size() <= 300
+        && data.creditAmount is int && data.creditAmount > 0 && data.creditAmount <= 10000
+        && data.priceSatang is int && data.priceSatang >= 0 && data.priceSatang <= 100000000
+        && data.validityDays is int && data.validityDays > 0 && data.validityDays <= 3650
+        && data.accessType in ['ALL_CLASSES', 'SPECIFIC_CLASSES']
+        && data.allowedClassTypeIds is list && data.allowedClassTypeIds.size() <= 20
+        && (
+          (data.accessType == 'ALL_CLASSES' && data.allowedClassTypeIds.size() == 0)
+          || (data.accessType == 'SPECIFIC_CLASSES' && data.allowedClassTypeIds.size() >= 1 && data.allowedClassTypeIds[0] is string)
+        )
+        && data.status in ['ACTIVE', 'INACTIVE']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClassSchedule(data, classId) {
+      return data.keys().hasAll(['classId', 'classTypeId', 'className', 'description', 'minAge', 'maxAge', 'classDate', 'startAt', 'endAt', 'maxCapacity', 'bookedCount', 'instructor', 'location', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['classId', 'classTypeId', 'className', 'description', 'minAge', 'maxAge', 'classDate', 'startAt', 'endAt', 'maxCapacity', 'bookedCount', 'instructor', 'location', 'status', 'lastOperationId', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.classId == classId
+        && isValidId(data.classId)
+        && isValidId(data.classTypeId)
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 120
+        && data.description is string && data.description.size() <= 300
+        && data.minAge is int && data.minAge >= 5 && data.minAge <= 15
+        && data.maxAge is int && data.maxAge >= 5 && data.maxAge <= 15 && data.minAge <= data.maxAge
+        && isValidDateString(data.classDate)
+        && data.startAt is timestamp
+        && data.endAt is timestamp
+        && data.endAt > data.startAt
+        && data.maxCapacity is int && data.maxCapacity > 0 && data.maxCapacity <= 500
+        && data.bookedCount is int && data.bookedCount >= 0 && data.bookedCount <= data.maxCapacity
+        && data.instructor is string && data.instructor.size() >= 1 && data.instructor.size() <= 80
+        && data.location is string && data.location.size() >= 1 && data.location.size() <= 80
+        && data.status in ['DRAFT', 'OPEN', 'CLOSED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']
+        && (!('lastOperationId' in data) || isValidId(data.lastOperationId))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCourseSnapshot(snap) {
+      return snap is map
+        && snap.keys().hasAll(['courseName', 'creditAmount', 'priceSatang', 'validityDays', 'accessType', 'allowedClassTypeIds'])
+        && snap.keys().hasOnly(['courseName', 'creditAmount', 'priceSatang', 'validityDays', 'accessType', 'allowedClassTypeIds'])
+        && snap.courseName is string && snap.courseName.size() >= 1 && snap.courseName.size() <= 100
+        && snap.creditAmount is int && snap.creditAmount > 0 && snap.creditAmount <= 10000
+        && snap.priceSatang is int && snap.priceSatang >= 0 && snap.priceSatang <= 100000000
+        && snap.validityDays is int && snap.validityDays > 0 && snap.validityDays <= 3650
+        && snap.accessType in ['ALL_CLASSES', 'SPECIFIC_CLASSES']
+        && snap.allowedClassTypeIds is list && snap.allowedClassTypeIds.size() <= 20
+        && (
+          (snap.accessType == 'ALL_CLASSES' && snap.allowedClassTypeIds.size() == 0)
+          || (snap.accessType == 'SPECIFIC_CLASSES' && snap.allowedClassTypeIds.size() >= 1 && snap.allowedClassTypeIds[0] is string)
+        );
+    }
+
+    function isValidPaymentRecord(data, paymentId) {
+      return data.keys().hasAll(['paymentId', 'parentId', 'courseId', 'basketId', 'courseSnapshot', 'amountSatang', 'currency', 'paymentMethod', 'paidAt', 'recordedAt', 'recordedBy', 'status', 'operationId'])
+        && data.keys().hasOnly(['paymentId', 'parentId', 'courseId', 'basketId', 'courseSnapshot', 'amountSatang', 'currency', 'paymentMethod', 'paymentReference', 'paidAt', 'recordedAt', 'recordedBy', 'status', 'operationId', 'reversalReason', 'reversedAt', 'reversedBy'])
+        && data.paymentId == paymentId
+        && isValidId(data.paymentId)
+        && isValidId(data.parentId)
+        && isValidId(data.courseId)
+        && isValidId(data.basketId)
+        && isValidCourseSnapshot(data.courseSnapshot)
+        && data.amountSatang is int
+        && data.amountSatang >= 0
+        && data.amountSatang <= 100000000
+        && data.amountSatang == data.courseSnapshot.priceSatang
+        && data.currency == 'THB'
+        && data.paymentMethod in ['CASH', 'TRANSFER', 'OTHER']
+        && (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 120))
+        && data.paidAt is timestamp
+        && data.recordedAt is timestamp
+        && isValidId(data.recordedBy)
+        && data.status in ['CONFIRMED', 'REVERSED']
+        && isValidId(data.operationId)
+        && (!('reversalReason' in data) || (data.reversalReason is string && data.reversalReason.size() >= 1 && data.reversalReason.size() <= 200))
+        && (!('reversedAt' in data) || data.reversedAt is timestamp)
+        && (!('reversedBy' in data) || isValidId(data.reversedBy));
+    }
+
+    function isValidCreditBasket(data, basketId) {
+      return data.keys().hasAll(['basketId', 'parentId', 'paymentId', 'courseId', 'courseSnapshot', 'purchasedCredits', 'availableCredits', 'reservedCredits', 'consumedCredits', 'expiredCredits', 'revokedCredits', 'validFrom', 'expiresAt', 'status', 'operationId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['basketId', 'parentId', 'paymentId', 'courseId', 'courseSnapshot', 'purchasedCredits', 'availableCredits', 'reservedCredits', 'consumedCredits', 'expiredCredits', 'revokedCredits', 'validFrom', 'expiresAt', 'status', 'operationId', 'lastOperationId', 'createdAt', 'updatedAt'])
+        && data.basketId == basketId
+        && isValidId(data.basketId)
+        && isValidId(data.parentId)
+        && isValidId(data.paymentId)
+        && isValidId(data.courseId)
+        && isValidCourseSnapshot(data.courseSnapshot)
+        && data.purchasedCredits is int && data.purchasedCredits > 0 && data.purchasedCredits <= 10000
+        && data.availableCredits is int && data.availableCredits >= 0
+        && data.reservedCredits is int && data.reservedCredits >= 0
+        && data.consumedCredits is int && data.consumedCredits >= 0
+        && data.expiredCredits is int && data.expiredCredits >= 0
+        && data.revokedCredits is int && data.revokedCredits >= 0
+        && data.purchasedCredits == data.availableCredits + data.reservedCredits + data.consumedCredits + data.expiredCredits + data.revokedCredits
+        && data.validFrom is timestamp
+        && data.expiresAt is timestamp
+        && data.expiresAt > data.validFrom
+        && data.status in ['ACTIVE', 'REVERSED']
+        && isValidId(data.operationId)
+        && (!('lastOperationId' in data) || isValidId(data.lastOperationId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCreditLedger(data, entryId) {
+      return data.keys().hasAll(['entryId', 'operationId', 'parentId', 'basketId', 'eventType', 'quantity', 'deltaAvailable', 'deltaReserved', 'deltaConsumed', 'deltaExpired', 'deltaRevoked', 'actorUid', 'reasonCode', 'createdAt'])
+        && data.keys().hasOnly(['entryId', 'operationId', 'parentId', 'basketId', 'paymentId', 'bookingId', 'childId', 'eventType', 'quantity', 'deltaAvailable', 'deltaReserved', 'deltaConsumed', 'deltaExpired', 'deltaRevoked', 'actorUid', 'reasonCode', 'note', 'createdAt'])
+        && data.entryId == entryId
+        && isValidId(data.entryId)
+        && isValidId(data.operationId)
+        && isValidId(data.parentId)
+        && isValidId(data.basketId)
+        && (!('paymentId' in data) || isValidId(data.paymentId))
+        && (!('bookingId' in data) || isValidId(data.bookingId))
+        && (!('childId' in data) || isValidId(data.childId))
+        && data.eventType in ['PURCHASE', 'RESERVE', 'CHECK_IN', 'RELEASE_VALID', 'RELEASE_EXPIRED', 'NO_SHOW_FORFEIT', 'EXPIRE', 'REVERSE_UNUSED']
+        && data.quantity is int && data.quantity > 0 && data.quantity <= 10000
+        && data.deltaAvailable is int
+        && data.deltaReserved is int
+        && data.deltaConsumed is int
+        && data.deltaExpired is int
+        && data.deltaRevoked is int
+        && data.actorUid == request.auth.uid
+        && isValidId(data.actorUid)
+        && data.reasonCode is string && data.reasonCode.size() >= 1 && data.reasonCode.size() <= 80
+        && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+        && data.createdAt == request.time;
+    }
+
+    function isValidOperationRecord(data, operationId) {
+      return data.keys().hasAll(['operationId', 'actorUid', 'parentId', 'operationType', 'payloadFingerprint', 'resultIds', 'createdAt'])
+        && data.keys().hasOnly(['operationId', 'actorUid', 'parentId', 'operationType', 'classId', 'bookingId', 'seatDelta', 'payloadFingerprint', 'resultIds', 'createdAt'])
+        && data.operationId == operationId
+        && isValidId(data.operationId)
+        && data.actorUid == request.auth.uid
+        && isValidId(data.actorUid)
+        && isValidId(data.parentId)
+        && data.operationType in [
+          'PAYMENT_TOPUP', 'PAYMENT_REVERSE', 'RECONCILE_EXPIRY',
+          'BOOKING_CREATE', 'BOOKING_CANCEL', 'CLASS_CANCEL_WITH_BOOKINGS',
+          'ATTENDANCE_CHECK_IN', 'ABSENCE_MARK', 'ABSENCE_REFUND', 'ABSENCE_FORFEIT'
+        ]
+        && (!('classId' in data) || isValidId(data.classId))
+        && (!('bookingId' in data) || isValidId(data.bookingId))
+        && (!('seatDelta' in data) || (data.seatDelta is int && data.seatDelta >= -500 && data.seatDelta <= 500))
+        && isValidSha256Key(data.payloadFingerprint)
+        && data.resultIds is list && data.resultIds.size() >= 1 && data.resultIds.size() <= 60 && data.resultIds[0] is string
+        && data.createdAt == request.time;
+    }
+
+    function isValidBookingAllocation(alloc) {
+      return alloc is map
+        && alloc.keys().hasAll(['basketId', 'paymentId', 'courseId', 'courseName', 'expiresAt', 'quantity'])
+        && alloc.keys().hasOnly(['basketId', 'paymentId', 'courseId', 'courseName', 'expiresAt', 'quantity'])
+        && isValidId(alloc.basketId)
+        && isValidId(alloc.paymentId)
+        && isValidId(alloc.courseId)
+        && alloc.courseName is string && alloc.courseName.size() >= 1 && alloc.courseName.size() <= 100
+        && alloc.expiresAt is timestamp
+        && alloc.quantity == 1;
+    }
+
+    function isValidBookingClassSnapshot(snap) {
+      return snap is map
+        && snap.keys().hasAll(['className', 'classTypeId', 'classDate', 'startAt', 'endAt', 'instructor', 'location'])
+        && snap.keys().hasOnly(['className', 'classTypeId', 'classDate', 'startAt', 'endAt', 'instructor', 'location'])
+        && snap.className is string && snap.className.size() >= 1 && snap.className.size() <= 120
+        && isValidId(snap.classTypeId)
+        && isValidDateString(snap.classDate)
+        && snap.startAt is timestamp
+        && snap.endAt is timestamp
+        && snap.instructor is string && snap.instructor.size() >= 1 && snap.instructor.size() <= 80
+        && snap.location is string && snap.location.size() >= 1 && snap.location.size() <= 80;
+    }
+
+    function isValidBookingChildSnapshot(snap) {
+      return snap is map
+        && snap.keys().hasAll(['firstName', 'lastName', 'nickname', 'dateOfBirth'])
+        && snap.keys().hasOnly(['firstName', 'lastName', 'nickname', 'dateOfBirth'])
+        && snap.firstName is string && snap.firstName.size() >= 1 && snap.firstName.size() <= 80
+        && snap.lastName is string && snap.lastName.size() >= 1 && snap.lastName.size() <= 80
+        && snap.nickname is string && snap.nickname.size() >= 1 && snap.nickname.size() <= 60
+        && isValidDateString(snap.dateOfBirth);
+    }
+
+    function isValidBookingRecord(data, bookingId) {
+      return data.keys().hasAll(['bookingId', 'parentId', 'childId', 'classId', 'groupId', 'allocation', 'classSnapshot', 'childSnapshot', 'status', 'bookedAt', 'bookedBy', 'updatedAt', 'operationId'])
+        && data.keys().hasOnly([
+          'bookingId', 'parentId', 'childId', 'classId', 'groupId', 'allocation', 'classSnapshot', 'childSnapshot',
+          'status', 'bookedAt', 'bookedBy', 'updatedAt', 'cancelledAt', 'cancelledBy', 'cancellationReason', 'cancelOperationId',
+          'checkedInAt', 'checkedInBy', 'absenceMarkedAt', 'absenceMarkedBy', 'resolvedAt', 'resolvedBy',
+          'resolutionReason', 'attendanceOperationId', 'resolutionOperationId', 'lastOperationId', 'operationId'
+        ])
+        && data.bookingId == bookingId
+        && isValidId(data.bookingId)
+        && isValidId(data.parentId)
+        && isValidId(data.childId)
+        && isValidId(data.classId)
+        && isValidId(data.groupId)
+        && isValidBookingAllocation(data.allocation)
+        && isValidBookingClassSnapshot(data.classSnapshot)
+        && isValidBookingChildSnapshot(data.childSnapshot)
+        && data.status in ['BOOKED', 'CANCELLED', 'COMPLETED', 'ABSENT_PENDING', 'ABSENT_REFUNDED', 'ABSENT_FORFEITED']
+        && data.bookedAt is timestamp
+        && isValidId(data.bookedBy)
+        && data.updatedAt is timestamp
+        && (!('cancelledAt' in data) || data.cancelledAt is timestamp)
+        && (!('cancelledBy' in data) || isValidId(data.cancelledBy))
+        && (!('cancellationReason' in data) || (data.cancellationReason is string && data.cancellationReason.size() <= 200))
+        && (!('cancelOperationId' in data) || isValidId(data.cancelOperationId))
+        && (!('checkedInAt' in data) || data.checkedInAt is timestamp)
+        && (!('checkedInBy' in data) || isValidId(data.checkedInBy))
+        && (!('absenceMarkedAt' in data) || data.absenceMarkedAt is timestamp)
+        && (!('absenceMarkedBy' in data) || isValidId(data.absenceMarkedBy))
+        && (!('resolvedAt' in data) || data.resolvedAt is timestamp)
+        && (!('resolvedBy' in data) || isValidId(data.resolvedBy))
+        && (!('resolutionReason' in data) || (data.resolutionReason is string && data.resolutionReason.size() <= 200))
+        && (!('attendanceOperationId' in data) || isValidId(data.attendanceOperationId))
+        && (!('resolutionOperationId' in data) || isValidId(data.resolutionOperationId))
+        && (!('lastOperationId' in data) || isValidId(data.lastOperationId))
+        && isValidId(data.operationId);
+    }
+
+    function isValidBookingGroup(data, groupId) {
+      return data.keys().hasAll(['groupId', 'parentId', 'classId', 'requestedCount', 'childIds', 'bookingIds', 'operationId', 'createdAt'])
+        && data.keys().hasOnly(['groupId', 'parentId', 'classId', 'requestedCount', 'childIds', 'bookingIds', 'operationId', 'createdAt'])
+        && data.groupId == groupId
+        && isValidId(data.groupId)
+        && isValidId(data.parentId)
+        && isValidId(data.classId)
+        && data.requestedCount is int && data.requestedCount >= 1 && data.requestedCount <= 50
+        && data.childIds is list && data.childIds.size() == data.requestedCount && data.childIds[0] is string
+        && data.bookingIds is list && data.bookingIds.size() == data.requestedCount && data.bookingIds[0] is string
+        && isValidId(data.operationId)
+        && data.createdAt == request.time;
+    }
+
+    function isValidActiveBookingKey(data, key) {
+      return data.keys().hasAll(['key', 'parentId', 'classId', 'childId', 'bookingId', 'operationId', 'createdAt'])
+        && data.keys().hasOnly(['key', 'parentId', 'classId', 'childId', 'bookingId', 'operationId', 'createdAt'])
+        && data.key == key
+        && isValidId(data.key)
+        && isValidId(data.parentId)
+        && isValidId(data.classId)
+        && isValidId(data.childId)
+        && isValidId(data.bookingId)
+        && isValidId(data.operationId)
+        && data.createdAt == request.time;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll(['id', 'actorUid', 'action', 'targetId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actorRole', 'action', 'entityType', 'targetId', 'operationId', 'summary', 'reason', 'createdAt'])
+        && data.id == logId
+        && isValidId(data.id)
+        && data.actorUid == request.auth.uid
+        && isValidId(data.actorUid)
+        && (!('actorRole' in data) || data.actorRole in ['admin', 'parent'])
+        && data.action in [
+          'PREAPPROVE_PARENT', 'ACTIVATE_PARENT_UID', 'SUSPEND_PARENT', 'REACTIVATE_PARENT',
+          'PARENT_CREATED', 'PARENT_UPDATED', 'PARENT_STATUS_CHANGED',
+          'CHILD_CREATED', 'CHILD_UPDATED', 'CHILD_STATUS_CHANGED',
+          'CLASS_TYPE_CREATED', 'CLASS_TYPE_UPDATED', 'CLASS_TYPE_STATUS_CHANGED',
+          'COURSE_CREATED', 'COURSE_UPDATED', 'COURSE_STATUS_CHANGED',
+          'CLASS_CREATED', 'CLASS_UPDATED', 'CLASS_STATUS_CHANGED',
+          'PAYMENT_CONFIRMED', 'PAYMENT_REVERSED', 'CREDIT_EXPIRY_RECONCILED',
+          'BOOKING_CREATED', 'BOOKING_CANCELLED', 'CLASS_CANCELLED_WITH_BOOKINGS',
+          'ATTENDANCE_CHECKED_IN', 'ABSENCE_MARKED', 'ABSENCE_REFUNDED', 'ABSENCE_FORFEITED'
+        ]
+        && (!('entityType' in data) || (data.entityType is string && data.entityType.size() <= 40))
+        && isValidId(data.targetId)
+        && (!('operationId' in data) || isValidId(data.operationId))
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 200))
+        && data.createdAt == request.time;
+    }
+
+    // Connection validation document for startup testConnection()
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // users/{uid}
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedEmail()
+        && isValidId(uid)
+        && isOwner(uid)
+        && isValidUserAccount(incoming(), uid)
+        && incoming().email == callerEmailLower()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedAdmin() && incoming().role == 'admin' && incoming().status == 'active' && incoming().parentId == null)
+          ||
+          (
+            incoming().role == 'parent'
+            && incoming().status == 'active'
+            && incoming().parentId != null
+            && exists(/databases/$(database)/documents/parents/$(incoming().parentId))
+            && getAfter(/databases/$(database)/documents/parents/$(incoming().parentId)).data.authUid == uid
+            && getAfter(/databases/$(database)/documents/parents/$(incoming().parentId)).data.status == 'active'
+            && getAfter(/databases/$(database)/documents/parents/$(incoming().parentId)).data.email == callerEmailLower()
+          )
+        );
+
+      allow update: if isVerifiedEmail()
+        && isValidId(uid)
+        && isValidUserAccount(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'displayName', 'updatedAt']))
+          ||
+          (isOwner(uid) && existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // parents/{parentId}
+    match /parents/{parentId} {
+      allow get: if isValidId(parentId) && (
+        isAdmin() || (
+          isVerifiedEmail()
+          && isActiveUserDoc(request.auth.uid)
+          && existing().status == 'active'
+          && existing().authUid == request.auth.uid
+        )
+      );
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(parentId)
+        && isValidParentProfile(incoming(), parentId)
+        && incoming().authUid == null
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/emailAllowlist/$(incoming().emailKey)).data.parentId == parentId;
+
+      allow update: if isVerifiedEmail()
+        && isValidId(parentId)
+        && isValidParentProfile(incoming(), parentId)
+        && incoming().parentId == existing().parentId
+        && incoming().email == existing().email
+        && incoming().emailKey == existing().emailKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'guardianType', 'organizationName', 'status', 'updatedAt']))
+          ||
+          (
+            existing().authUid == null
+            && existing().status == 'active'
+            && existing().email == callerEmailLower()
+            && incoming().authUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['authUid', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/emailAllowlist/$(existing().emailKey)).data.claimedUid == request.auth.uid
+          )
+          ||
+          (
+            existing().authUid == request.auth.uid
+            && existing().status == 'active'
+            && isActiveUserDoc(request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // emailAllowlist/{emailKey}
+    match /emailAllowlist/{emailKey} {
+      allow get: if isValidSha256Key(emailKey) && (
+        isAdmin() || (
+          isVerifiedEmail()
+          && resource != null
+          && existing().email == callerEmailLower()
+        )
+      );
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidSha256Key(emailKey)
+        && isValidEmailAllowlist(incoming(), emailKey)
+        && incoming().claimedUid == null
+        && incoming().status == 'active'
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/parents/$(incoming().parentId));
+
+      allow update: if isVerifiedEmail()
+        && isValidSha256Key(emailKey)
+        && isValidEmailAllowlist(incoming(), emailKey)
+        && incoming().emailKey == existing().emailKey
+        && incoming().email == existing().email
+        && incoming().parentId == existing().parentId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          (
+            existing().claimedUid == null
+            && existing().status == 'active'
+            && existing().email == callerEmailLower()
+            && incoming().claimedUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/parents/$(existing().parentId)).data.authUid == request.auth.uid
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // children/{childId}
+    match /children/{childId} {
+      allow get: if isValidId(childId) && (
+        isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId())
+      );
+      allow list: if isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId());
+
+      allow create: if isVerifiedEmail()
+        && isValidId(childId)
+        && isValidChildRecord(incoming(), childId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && exists(/databases/$(database)/documents/parents/$(incoming().parentId)))
+          ||
+          (isActiveParentUser() && incoming().parentId == callerParentId())
+        );
+
+      allow update: if isVerifiedEmail()
+        && isValidId(childId)
+        && isValidChildRecord(incoming(), childId)
+        && incoming().childId == existing().childId
+        && incoming().parentId == existing().parentId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'nickname', 'dateOfBirth', 'status', 'notes', 'updatedAt'])
+        && (
+          isAdmin()
+          || (isActiveParentUser() && existing().parentId == callerParentId())
+        );
+
+      allow delete: if false;
+    }
+
+    // classTypes/{classTypeId}
+    match /classTypes/{classTypeId} {
+      allow get: if isValidId(classTypeId) && (isAdmin() || isActiveParentUser());
+      allow list: if isAdmin() || isActiveParentUser();
+
+      allow create: if isAdmin()
+        && isValidId(classTypeId)
+        && isValidClassType(incoming(), classTypeId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(classTypeId)
+        && isValidClassType(incoming(), classTypeId)
+        && incoming().classTypeId == existing().classTypeId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'status', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // courses/{courseId}
+    match /courses/{courseId} {
+      allow get: if isValidId(courseId) && (
+        isAdmin() || (isActiveParentUser() && existing().status == 'ACTIVE')
+      );
+      allow list: if isAdmin() || (isActiveParentUser() && existing().status == 'ACTIVE');
+
+      allow create: if isAdmin()
+        && isValidId(courseId)
+        && isValidCoursePackage(incoming(), courseId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(courseId)
+        && isValidCoursePackage(incoming(), courseId)
+        && incoming().courseId == existing().courseId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['courseName', 'description', 'creditAmount', 'priceSatang', 'validityDays', 'accessType', 'allowedClassTypeIds', 'status', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // classes/{classId}
+    match /classes/{classId} {
+      allow get: if isValidId(classId) && (
+        isAdmin() || (isActiveParentUser() && existing().status == 'OPEN')
+      );
+      allow list: if isAdmin() || (isActiveParentUser() && existing().status == 'OPEN');
+
+      allow create: if isAdmin()
+        && isValidId(classId)
+        && isValidClassSchedule(incoming(), classId)
+        && incoming().bookedCount == 0
+        && incoming().status in ['DRAFT', 'OPEN']
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/classTypes/$(incoming().classTypeId))
+        && get(/databases/$(database)/documents/classTypes/$(incoming().classTypeId)).data.status == 'ACTIVE';
+
+      allow update: if isValidId(classId)
+        && isValidClassSchedule(incoming(), classId)
+        && incoming().classId == existing().classId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Module 03: Admin master-data updates (never mutate bookedCount here)
+          (
+            isAdmin()
+            && incoming().bookedCount == existing().bookedCount
+            && incoming().maxCapacity >= existing().bookedCount
+            && (
+              existing().bookedCount == 0
+              || (
+                incoming().classTypeId == existing().classTypeId
+                && incoming().minAge == existing().minAge
+                && incoming().maxAge == existing().maxAge
+                && incoming().classDate == existing().classDate
+                && incoming().startAt == existing().startAt
+                && incoming().endAt == existing().endAt
+                && incoming().status != 'CANCELLED'
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['classTypeId', 'className', 'description', 'minAge', 'maxAge', 'classDate', 'startAt', 'endAt', 'maxCapacity', 'instructor', 'location', 'status', 'updatedAt'])
+          )
+          ||
+          // Module 05: Parent atomic booking seat reservation
+          (
+            isActiveParentUser()
+            && existing().status == 'OPEN'
+            && request.time < existing().startAt
+            && incoming().bookedCount > existing().bookedCount
+            && incoming().bookedCount <= existing().maxCapacity
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bookedCount', 'lastOperationId', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.operationType == 'BOOKING_CREATE'
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.actorUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.classId == classId
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.seatDelta == incoming().bookedCount - existing().bookedCount
+          )
+          ||
+          // Module 05: Parent atomic cancellation seat release before class starts
+          (
+            isActiveParentUser()
+            && request.time < existing().startAt
+            && incoming().bookedCount < existing().bookedCount
+            && incoming().bookedCount >= 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bookedCount', 'lastOperationId', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.operationType == 'BOOKING_CANCEL'
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.actorUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.classId == classId
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.seatDelta == incoming().bookedCount - existing().bookedCount
+          )
+          ||
+          // Module 05: Admin atomic class cancellation with full booking refunds
+          (
+            isAdmin()
+            && existing().status in ['OPEN', 'CLOSED']
+            && request.time < existing().startAt
+            && incoming().status == 'CANCELLED'
+            && incoming().bookedCount == 0
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'bookedCount', 'lastOperationId', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.operationType == 'CLASS_CANCEL_WITH_BOOKINGS'
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.actorUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.classId == classId
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.seatDelta == -existing().bookedCount
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // payments/{paymentId}
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (
+        isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId())
+      );
+      allow list: if isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId());
+
+      allow create: if isAdmin()
+        && isValidId(paymentId)
+        && isValidPaymentRecord(incoming(), paymentId)
+        && incoming().status == 'CONFIRMED'
+        && incoming().recordedBy == request.auth.uid
+        && incoming().recordedAt == request.time
+        && !('reversalReason' in incoming())
+        && !('reversedAt' in incoming())
+        && !('reversedBy' in incoming())
+        && get(/databases/$(database)/documents/parents/$(incoming().parentId)).data.status == 'active'
+        && get(/databases/$(database)/documents/courses/$(incoming().courseId)).data.status == 'ACTIVE'
+        && getAfter(/databases/$(database)/documents/creditBaskets/$(incoming().basketId)).data.paymentId == paymentId
+        && getAfter(/databases/$(database)/documents/creditBaskets/$(incoming().basketId)).data.parentId == incoming().parentId
+        && existsAfter(/databases/$(database)/documents/operations/$(incoming().operationId));
+
+      allow update: if isAdmin()
+        && isValidId(paymentId)
+        && isValidPaymentRecord(incoming(), paymentId)
+        && existing().status == 'CONFIRMED'
+        && incoming().status == 'REVERSED'
+        && incoming().reversedAt == request.time
+        && incoming().reversedBy == request.auth.uid
+        && incoming().reversalReason is string && incoming().reversalReason.size() >= 1 && incoming().reversalReason.size() <= 200
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reversalReason', 'reversedAt', 'reversedBy'])
+        && getAfter(/databases/$(database)/documents/creditBaskets/$(existing().basketId)).data.status == 'REVERSED';
+
+      allow delete: if false;
+    }
+
+    // creditBaskets/{basketId}
+    match /creditBaskets/{basketId} {
+      allow get: if isValidId(basketId) && (
+        isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId())
+      );
+      allow list: if isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId());
+
+      allow create: if isAdmin()
+        && isValidId(basketId)
+        && isValidCreditBasket(incoming(), basketId)
+        && incoming().status == 'ACTIVE'
+        && incoming().purchasedCredits == incoming().courseSnapshot.creditAmount
+        && incoming().availableCredits == incoming().purchasedCredits
+        && incoming().reservedCredits == 0
+        && incoming().consumedCredits == 0
+        && incoming().expiredCredits == 0
+        && incoming().revokedCredits == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/payments/$(incoming().paymentId)).data.basketId == basketId
+        && existsAfter(/databases/$(database)/documents/operations/$(incoming().operationId));
+
+      allow update: if isValidId(basketId)
+        && isValidCreditBasket(incoming(), basketId)
+        && incoming().basketId == existing().basketId
+        && incoming().parentId == existing().parentId
+        && incoming().paymentId == existing().paymentId
+        && incoming().courseId == existing().courseId
+        && incoming().courseSnapshot == existing().courseSnapshot
+        && incoming().purchasedCredits == existing().purchasedCredits
+        && incoming().validFrom == existing().validFrom
+        && incoming().expiresAt == existing().expiresAt
+        && incoming().operationId == existing().operationId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'ACTIVE'
+        && (
+          // Module 04: Admin EXPIRE reconciliation
+          (
+            isAdmin()
+            && incoming().status == 'ACTIVE'
+            && request.time >= existing().expiresAt
+            && existing().availableCredits > 0
+            && incoming().availableCredits == 0
+            && incoming().reservedCredits == existing().reservedCredits
+            && incoming().consumedCredits == existing().consumedCredits
+            && incoming().expiredCredits == existing().expiredCredits + existing().availableCredits
+            && incoming().revokedCredits == existing().revokedCredits
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availableCredits', 'expiredCredits', 'updatedAt'])
+          )
+          ||
+          // Module 04: Admin REVERSE_UNUSED
+          (
+            isAdmin()
+            && incoming().status == 'REVERSED'
+            && existing().reservedCredits == 0
+            && existing().consumedCredits == 0
+            && existing().expiredCredits == 0
+            && existing().revokedCredits == 0
+            && existing().availableCredits == existing().purchasedCredits
+            && incoming().availableCredits == 0
+            && incoming().reservedCredits == 0
+            && incoming().consumedCredits == 0
+            && incoming().expiredCredits == 0
+            && incoming().revokedCredits == existing().availableCredits
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'availableCredits', 'revokedCredits', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/payments/$(existing().paymentId)).data.status == 'REVERSED'
+          )
+          ||
+          // Module 05: Parent RESERVE (available -> reserved)
+          (
+            isActiveParentUser()
+            && existing().parentId == callerParentId()
+            && incoming().status == 'ACTIVE'
+            && request.time >= existing().validFrom
+            && request.time < existing().expiresAt
+            && incoming().availableCredits < existing().availableCredits
+            && incoming().reservedCredits == existing().reservedCredits + (existing().availableCredits - incoming().availableCredits)
+            && incoming().consumedCredits == existing().consumedCredits
+            && incoming().expiredCredits == existing().expiredCredits
+            && incoming().revokedCredits == existing().revokedCredits
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availableCredits', 'reservedCredits', 'lastOperationId', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.operationType == 'BOOKING_CREATE'
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.actorUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.parentId == existing().parentId
+          )
+          ||
+          // Module 05: Parent or Admin RELEASE_VALID (reserved -> available before expiry)
+          (
+            (isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId()))
+            && incoming().status == 'ACTIVE'
+            && request.time < existing().expiresAt
+            && incoming().reservedCredits < existing().reservedCredits
+            && incoming().availableCredits == existing().availableCredits + (existing().reservedCredits - incoming().reservedCredits)
+            && incoming().consumedCredits == existing().consumedCredits
+            && incoming().expiredCredits == existing().expiredCredits
+            && incoming().revokedCredits == existing().revokedCredits
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availableCredits', 'reservedCredits', 'lastOperationId', 'updatedAt'])
+            && (
+              (
+                isAdmin()
+                && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.operationType in ['BOOKING_CANCEL', 'CLASS_CANCEL_WITH_BOOKINGS', 'ABSENCE_REFUND']
+              )
+              || (
+                isActiveParentUser()
+                && existing().parentId == callerParentId()
+                && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.operationType == 'BOOKING_CANCEL'
+              )
+            )
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.actorUid == request.auth.uid
+          )
+          ||
+          // Module 05/06: Parent or Admin RELEASE_EXPIRED (reserved -> expired on or after expiry)
+          (
+            (isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId()))
+            && incoming().status == 'ACTIVE'
+            && request.time >= existing().expiresAt
+            && incoming().reservedCredits < existing().reservedCredits
+            && incoming().expiredCredits == existing().expiredCredits + (existing().reservedCredits - incoming().reservedCredits)
+            && incoming().availableCredits == existing().availableCredits
+            && incoming().consumedCredits == existing().consumedCredits
+            && incoming().revokedCredits == existing().revokedCredits
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reservedCredits', 'expiredCredits', 'lastOperationId', 'updatedAt'])
+            && (
+              (
+                isAdmin()
+                && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.operationType in ['BOOKING_CANCEL', 'CLASS_CANCEL_WITH_BOOKINGS', 'ABSENCE_REFUND']
+              )
+              || (
+                isActiveParentUser()
+                && existing().parentId == callerParentId()
+                && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.operationType == 'BOOKING_CANCEL'
+              )
+            )
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.actorUid == request.auth.uid
+          )
+          ||
+          // Module 06: Admin CHECK_IN or NO_SHOW_FORFEIT (reserved -> consumed)
+          (
+            isAdmin()
+            && incoming().status == 'ACTIVE'
+            && incoming().reservedCredits < existing().reservedCredits
+            && incoming().consumedCredits == existing().consumedCredits + (existing().reservedCredits - incoming().reservedCredits)
+            && incoming().availableCredits == existing().availableCredits
+            && incoming().expiredCredits == existing().expiredCredits
+            && incoming().revokedCredits == existing().revokedCredits
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reservedCredits', 'consumedCredits', 'lastOperationId', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.operationType in ['ATTENDANCE_CHECK_IN', 'ABSENCE_FORFEIT']
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().lastOperationId)).data.actorUid == request.auth.uid
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // creditLedger/{entryId} — Append-Only Immutable Ledger
+    match /creditLedger/{entryId} {
+      allow get: if isValidId(entryId) && (
+        isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId())
+      );
+      allow list: if isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId());
+
+      allow create: if isValidId(entryId)
+        && isValidCreditLedger(incoming(), entryId)
+        && existsAfter(/databases/$(database)/documents/operations/$(incoming().operationId))
+        && getAfter(/databases/$(database)/documents/creditBaskets/$(incoming().basketId)).data.parentId == incoming().parentId
+        && (
+          (
+            isAdmin()
+            && (
+              (
+                incoming().eventType == 'PURCHASE'
+                && incoming().deltaAvailable == incoming().quantity
+                && incoming().deltaReserved == 0
+                && incoming().deltaConsumed == 0
+                && incoming().deltaExpired == 0
+                && incoming().deltaRevoked == 0
+              )
+              ||
+              (
+                incoming().eventType == 'EXPIRE'
+                && incoming().deltaAvailable == -incoming().quantity
+                && incoming().deltaReserved == 0
+                && incoming().deltaConsumed == 0
+                && incoming().deltaExpired == incoming().quantity
+                && incoming().deltaRevoked == 0
+              )
+              ||
+              (
+                incoming().eventType == 'REVERSE_UNUSED'
+                && incoming().deltaAvailable == -incoming().quantity
+                && incoming().deltaReserved == 0
+                && incoming().deltaConsumed == 0
+                && incoming().deltaExpired == 0
+                && incoming().deltaRevoked == incoming().quantity
+              )
+              ||
+              (
+                incoming().eventType == 'RELEASE_VALID'
+                && incoming().deltaAvailable == incoming().quantity
+                && incoming().deltaReserved == -incoming().quantity
+                && incoming().deltaConsumed == 0
+                && incoming().deltaExpired == 0
+                && incoming().deltaRevoked == 0
+              )
+              ||
+              (
+                incoming().eventType == 'RELEASE_EXPIRED'
+                && incoming().deltaAvailable == 0
+                && incoming().deltaReserved == -incoming().quantity
+                && incoming().deltaConsumed == 0
+                && incoming().deltaExpired == incoming().quantity
+                && incoming().deltaRevoked == 0
+              )
+              ||
+              (
+                incoming().eventType in ['CHECK_IN', 'NO_SHOW_FORFEIT']
+                && incoming().deltaAvailable == 0
+                && incoming().deltaReserved == -incoming().quantity
+                && incoming().deltaConsumed == incoming().quantity
+                && incoming().deltaExpired == 0
+                && incoming().deltaRevoked == 0
+              )
+            )
+          )
+          ||
+          (
+            isActiveParentUser()
+            && incoming().parentId == callerParentId()
+            && (
+              (
+                incoming().eventType == 'RESERVE'
+                && incoming().deltaAvailable == -incoming().quantity
+                && incoming().deltaReserved == incoming().quantity
+                && incoming().deltaConsumed == 0
+                && incoming().deltaExpired == 0
+                && incoming().deltaRevoked == 0
+              )
+              ||
+              (
+                incoming().eventType == 'RELEASE_VALID'
+                && incoming().deltaAvailable == incoming().quantity
+                && incoming().deltaReserved == -incoming().quantity
+                && incoming().deltaConsumed == 0
+                && incoming().deltaExpired == 0
+                && incoming().deltaRevoked == 0
+              )
+              ||
+              (
+                incoming().eventType == 'RELEASE_EXPIRED'
+                && incoming().deltaAvailable == 0
+                && incoming().deltaReserved == -incoming().quantity
+                && incoming().deltaConsumed == 0
+                && incoming().deltaExpired == incoming().quantity
+                && incoming().deltaRevoked == 0
+              )
+            )
+          )
+        );
+
+      allow update, delete: if false;
+    }
+
+    // bookings/{bookingId}
+    match /bookings/{bookingId} {
+      allow get: if isValidId(bookingId) && (
+        isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId())
+      );
+      allow list: if isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId());
+
+      allow create: if isActiveParentUser()
+        && isValidId(bookingId)
+        && isValidBookingRecord(incoming(), bookingId)
+        && incoming().parentId == callerParentId()
+        && incoming().status == 'BOOKED'
+        && incoming().bookedBy == request.auth.uid
+        && incoming().bookedAt == request.time
+        && incoming().updatedAt == request.time
+        && !('cancelledAt' in incoming())
+        && !('cancelledBy' in incoming())
+        && !('cancellationReason' in incoming())
+        && !('cancelOperationId' in incoming())
+        && get(/databases/$(database)/documents/children/$(incoming().childId)).data.parentId == callerParentId()
+        && get(/databases/$(database)/documents/children/$(incoming().childId)).data.status == 'ACTIVE'
+        && get(/databases/$(database)/documents/classes/$(incoming().classId)).data.status == 'OPEN'
+        && request.time < get(/databases/$(database)/documents/classes/$(incoming().classId)).data.startAt
+        && existsAfter(/databases/$(database)/documents/operations/$(incoming().operationId));
+
+      allow update: if isValidId(bookingId)
+        && isValidBookingRecord(incoming(), bookingId)
+        && incoming().bookingId == existing().bookingId
+        && incoming().parentId == existing().parentId
+        && incoming().childId == existing().childId
+        && incoming().classId == existing().classId
+        && incoming().groupId == existing().groupId
+        && incoming().allocation == existing().allocation
+        && incoming().classSnapshot == existing().classSnapshot
+        && incoming().childSnapshot == existing().childSnapshot
+        && incoming().bookedAt == existing().bookedAt
+        && incoming().bookedBy == existing().bookedBy
+        && incoming().operationId == existing().operationId
+        && incoming().updatedAt == request.time
+        && (
+          // Module 05: Cancel BOOKED -> CANCELLED before class starts
+          (
+            existing().status == 'BOOKED'
+            && incoming().status == 'CANCELLED'
+            && incoming().cancelledAt == request.time
+            && incoming().cancelledBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledAt', 'cancelledBy', 'cancellationReason', 'cancelOperationId', 'updatedAt'])
+            && request.time < get(/databases/$(database)/documents/classes/$(existing().classId)).data.startAt
+            && existsAfter(/databases/$(database)/documents/operations/$(incoming().cancelOperationId))
+            && (
+              isAdmin()
+              || (isActiveParentUser() && existing().parentId == callerParentId())
+            )
+          )
+          ||
+          // Module 06: Admin Check-in BOOKED -> COMPLETED
+          (
+            isAdmin()
+            && existing().status == 'BOOKED'
+            && incoming().status == 'COMPLETED'
+            && incoming().checkedInAt == request.time
+            && incoming().checkedInBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkedInAt', 'checkedInBy', 'attendanceOperationId', 'lastOperationId', 'updatedAt'])
+            && get(/databases/$(database)/documents/classes/$(existing().classId)).data.status != 'CANCELLED'
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().attendanceOperationId)).data.operationType == 'ATTENDANCE_CHECK_IN'
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().attendanceOperationId)).data.actorUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/creditBaskets/$(existing().allocation.basketId)).data.lastOperationId == incoming().attendanceOperationId
+          )
+          ||
+          // Module 06: Admin Mark Absent BOOKED -> ABSENT_PENDING (no credit transition yet)
+          (
+            isAdmin()
+            && existing().status == 'BOOKED'
+            && incoming().status == 'ABSENT_PENDING'
+            && incoming().absenceMarkedAt == request.time
+            && incoming().absenceMarkedBy == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'absenceMarkedAt', 'absenceMarkedBy', 'attendanceOperationId', 'lastOperationId', 'updatedAt'])
+            && get(/databases/$(database)/documents/classes/$(existing().classId)).data.status != 'CANCELLED'
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().attendanceOperationId)).data.operationType == 'ABSENCE_MARK'
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().attendanceOperationId)).data.actorUid == request.auth.uid
+          )
+          ||
+          // Module 06: Admin Resolve Absence ABSENT_PENDING -> ABSENT_REFUNDED | ABSENT_FORFEITED
+          (
+            isAdmin()
+            && existing().status == 'ABSENT_PENDING'
+            && incoming().status in ['ABSENT_REFUNDED', 'ABSENT_FORFEITED']
+            && incoming().resolvedAt == request.time
+            && incoming().resolvedBy == request.auth.uid
+            && incoming().resolutionReason is string && incoming().resolutionReason.size() >= 1 && incoming().resolutionReason.size() <= 200
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedAt', 'resolvedBy', 'resolutionReason', 'resolutionOperationId', 'lastOperationId', 'updatedAt'])
+            && (
+              (
+                incoming().status == 'ABSENT_REFUNDED'
+                && getAfter(/databases/$(database)/documents/operations/$(incoming().resolutionOperationId)).data.operationType == 'ABSENCE_REFUND'
+              )
+              || (
+                incoming().status == 'ABSENT_FORFEITED'
+                && getAfter(/databases/$(database)/documents/operations/$(incoming().resolutionOperationId)).data.operationType == 'ABSENCE_FORFEIT'
+              )
+            )
+            && getAfter(/databases/$(database)/documents/operations/$(incoming().resolutionOperationId)).data.actorUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/creditBaskets/$(existing().allocation.basketId)).data.lastOperationId == incoming().resolutionOperationId
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // bookingGroups/{groupId}
+    match /bookingGroups/{groupId} {
+      allow get: if isValidId(groupId) && (
+        isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId())
+      );
+      allow list: if isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId());
+
+      allow create: if isActiveParentUser()
+        && isValidId(groupId)
+        && isValidBookingGroup(incoming(), groupId)
+        && incoming().parentId == callerParentId()
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/operations/$(incoming().operationId));
+
+      allow update, delete: if false;
+    }
+
+    // activeBookingKeys/{key} — Uniqueness Guard {classId}__{childId}
+    match /activeBookingKeys/{key} {
+      allow get: if isValidId(key) && (
+        isAdmin() || (isActiveParentUser() && (resource == null || existing().parentId == callerParentId()))
+      );
+      allow list: if isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId());
+
+      allow create: if isActiveParentUser()
+        && isValidId(key)
+        && isValidActiveBookingKey(incoming(), key)
+        && key == incoming().classId + '__' + incoming().childId
+        && incoming().parentId == callerParentId()
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/operations/$(incoming().operationId));
+
+      allow update: if false;
+
+      allow delete: if isValidId(key)
+        && (isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId()))
+        && getAfter(/databases/$(database)/documents/bookings/$(existing().bookingId)).data.status == 'CANCELLED';
+    }
+
+    // operations/{operationId} — Idempotency Guard
+    match /operations/{operationId} {
+      allow get: if isValidId(operationId) && (
+        isAdmin() || (isActiveParentUser() && (resource == null || existing().parentId == callerParentId()))
+      );
+      allow list: if isAdmin() || (isActiveParentUser() && existing().parentId == callerParentId());
+      allow create: if isValidId(operationId)
+        && isValidOperationRecord(incoming(), operationId)
+        && (
+          isAdmin()
+          || (
+            isActiveParentUser()
+            && incoming().parentId == callerParentId()
+            && incoming().operationType in ['BOOKING_CREATE', 'BOOKING_CANCEL']
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // auditLogs/{logId}
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isVerifiedEmail()
+        && isValidId(logId)
+        && isValidAuditLog(incoming(), logId)
+        && (
+          isAdmin()
+          || (incoming().action == 'ACTIVATE_PARENT_UID' && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)))
+          || (
+            isActiveParentUser()
+            && (
+              (
+                incoming().action in ['CHILD_CREATED', 'CHILD_UPDATED', 'CHILD_STATUS_CHANGED']
+                && getAfter(/databases/$(database)/documents/children/$(incoming().targetId)).data.parentId == callerParentId()
+              )
+              || (
+                incoming().action == 'PARENT_UPDATED'
+                && incoming().targetId == callerParentId()
+              )
+              || (
+                incoming().action in ['BOOKING_CREATED', 'BOOKING_CANCELLED']
+                && existsAfter(/databases/$(database)/documents/operations/$(incoming().operationId))
+                && getAfter(/databases/$(database)/documents/operations/$(incoming().operationId)).data.parentId == callerParentId()
+              )
+            )
+          )
+        );
+      allow update, delete: if false;
+    }
+  }
+}
